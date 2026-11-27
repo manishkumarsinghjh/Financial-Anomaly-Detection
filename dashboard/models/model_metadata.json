@@ -1,0 +1,25 @@
+{
+  "ticker": "RELIANCE.NS",
+  "interval": "1D",
+  "training_start_date": "2021-12-20T00:00:00+00:00",
+  "training_end_date": "2026-11-20T00:00:00+00:00",
+  "feature_version": "2.0",
+  "scaler_version": "robust_scaler_v2",
+  "model_version": "isolation_forest_v2",
+  "threshold": 0.02,
+  "training_sample_count": 1215,
+  "model_type": "ticker_interval",
+  "feature_names": [
+    "Daily_Return",
+    "Price_Range",
+    "Volume_Change",
+    "Volume_Ratio",
+    "Volatility_20",
+    "Log_Return",
+    "Gap_Return",
+    "Open_Close_Return",
+    "ATR_14",
+    "Volume_Log",
+    "Volume_Z"
+  ]
+}

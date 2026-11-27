@@ -1,0 +1,14 @@
+{
+  "input_rows":1237,
+  "rows_after_duplicate_deduplication":1237,
+  "duplicate_timestamps":0,
+  "invalid_price_rows":0,
+  "invalid_ohlc_rows":0,
+  "missing_or_invalid_volume_rows":0,
+  "session_gap_rows":1,
+  "holiday_handling":"No rows imputed; gaps over the interval tolerance are flagged as Session_Gap.",
+  "price_source":"adjusted_close_for_returns; raw_ohlc_for_range",
+  "adjusted_close_used":true,
+  "adjustment_note":"Adjusted close is used only for return features; OHLC-derived features remain raw because adjusted OHLC is unavailable.",
+  "feature_version":"2.0"
+}

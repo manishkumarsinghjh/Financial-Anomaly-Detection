@@ -1,0 +1,10 @@
+yfinance
+fastapi
+uvicorn
+joblib
+pandas
+numpy
+matplotlib
+scikit-learn
+streamlit
+jupyter

@@ -1,0 +1,11 @@
+.venv/
+.venv313/
+venv/
+__pycache__/
+*.pyc
+.env
+node_modules/
+dist/
+backend-server.log
+backend-server-error.log
+*.log
