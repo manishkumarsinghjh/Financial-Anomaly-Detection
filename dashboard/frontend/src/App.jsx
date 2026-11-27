@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import axios from 'axios'
+import { apiClient } from './api/client'
 import {
   CandlestickSeries,
   createChart,
@@ -380,7 +380,7 @@ function App() {
   const hasMarketDataRef = useRef(false)
 
   useEffect(() => {
-    axios.get('http://127.0.0.1:8000/markets')
+    apiClient.get('/markets')
       .then(({ data: response }) => setMarketOptions(response.data.map((item) => item.name)))
       .catch(() => {})
   }, [])
@@ -389,7 +389,7 @@ function App() {
     const timer = setTimeout(() => {
       setTickerSearchLoading(true)
       setTickerSearchError('')
-      axios.get('http://127.0.0.1:8000/search-tickers', { params: { q: tickerQuery, market: marketFilter, limit: 100 } })
+      apiClient.get('/search-tickers', { params: { q: tickerQuery, market: marketFilter, limit: 100 } })
         .then(({ data: response }) => {
           setTickerOptions(response.data || [])
           setTickerSearchProvider(response.provider || '')
@@ -402,7 +402,7 @@ function App() {
 
   useEffect(() => {
     const requestKey = `${ticker}:${interval}:${detectionMode}`
-    axios.get('http://127.0.0.1:8000/market', { params: { ticker, interval, detection_mode: detectionMode } })
+    apiClient.get('/market', { params: { ticker, interval, detection_mode: detectionMode } })
       .then(({ data: market }) => {
         const stockArray = market.data || []
         const anomalies = (market.anomalies || []).map((item) => ({
@@ -472,7 +472,7 @@ function App() {
   useEffect(() => {
     const newsKey = selectedAnomaly ? `${ticker}:${selectedAnomaly.date}` : `${ticker}:latest`
     let activeRequest = true
-    axios.get('http://127.0.0.1:8000/news', {
+    apiClient.get('/news', {
       params: {
         ticker,
         date: selectedAnomaly?.date.slice(0, 10),
@@ -500,7 +500,7 @@ function App() {
     }
     const investigationKey = `${ticker}:${selectedAnomaly.date}:${interval}`
     let activeRequest = true
-    axios.get('http://127.0.0.1:8000/investigate', {
+      apiClient.get('/investigate', {
       params: { ticker, date: selectedAnomaly.date.slice(0, 10), interval },
     })
       .then(({ data: result }) => {
@@ -589,7 +589,7 @@ function App() {
     setPage(1)
   }
   const saveAnomalyLabel = (label, anomaly) => {
-    axios.post('http://127.0.0.1:8000/anomaly-label', { ticker, interval, timestamp: anomaly.date, label })
+    apiClient.post('/anomaly-label', { ticker, interval, timestamp: anomaly.date, label })
       .then(() => window.alert(`Saved label: ${label}`))
       .catch((labelError) => window.alert(labelError.response?.data?.detail || 'Unable to save label'))
   }

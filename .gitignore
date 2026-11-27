@@ -4,8 +4,12 @@ venv/
 __pycache__/
 *.pyc
 .env
+.env.*
+!.env.example
 node_modules/
 dist/
+.cache/
+dashboard/.cache/
 backend-server.log
 backend-server-error.log
 *.log

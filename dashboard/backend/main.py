@@ -12,6 +12,7 @@ import xml.etree.ElementTree as ET
 import html
 import sys
 import yfinance as yf
+from urllib.parse import urlparse
 from fastapi.middleware.cors import CORSMiddleware
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
@@ -29,9 +30,37 @@ app = FastAPI(
     description="API for detecting and analyzing unusual stock market activity",
     version="1.0.0"
 )
+
+
+def _trusted_origins():
+    """Return validated CORS origins without allowing credentialed wildcards."""
+    origins = {"http://localhost:5173"}
+    configured = os.getenv("FRONTEND_ORIGIN", "")
+    for raw_origin in configured.split(","):
+        origin = raw_origin.strip().rstrip("/")
+        if not origin:
+            continue
+        parsed = urlparse(origin)
+        if (
+            parsed.scheme not in {"http", "https"}
+            or not parsed.hostname
+            or parsed.username
+            or parsed.password
+            or "*" in origin
+            or parsed.path
+            or parsed.params
+            or parsed.query
+            or parsed.fragment
+        ):
+            print(f"Ignoring invalid FRONTEND_ORIGIN value: {raw_origin!r}")
+            continue
+        origins.add(origin)
+    return sorted(origins)
+
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:5173"],
+    allow_origins=_trusted_origins(),
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -45,14 +74,18 @@ MODEL_PATH = BASE_DIR / "models" / "isolation_forest.pkl"
 SCALER_PATH = BASE_DIR / "models" / "robust_scaler.pkl"
 MODEL_METADATA_PATH = BASE_DIR / "models" / "model_metadata.json"
 YF_CACHE_DIR = BASE_DIR / ".cache" / "yfinance"
-YF_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+try:
+    YF_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+except OSError as cache_error:
+    print(f"Yahoo Finance cache is unavailable; continuing without it: {cache_error}")
 
 for _proxy_name in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"):
     if "127.0.0.1:9" in os.getenv(_proxy_name, ""):
         os.environ.pop(_proxy_name, None)
 
 try:
-    yf.set_tz_cache_location(str(YF_CACHE_DIR))
+    if YF_CACHE_DIR.exists():
+        yf.set_tz_cache_location(str(YF_CACHE_DIR))
 except Exception:
     pass
 
