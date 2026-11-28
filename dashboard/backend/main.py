@@ -24,12 +24,69 @@ from hybrid_detector import run_hybrid, DETECTION_MODES
 from walk_forward_validation import validate_walk_forward
 from model_evaluation import load_labels, save_label, evaluate_predictions, LABELS
 from anomaly_explainer import explain_anomaly
+from fundamental_analysis import analysis as fundamental_analysis, company as fundamental_company
+from fundamental_analysis import financials as fundamental_financials, peers as fundamental_peers
+from fundamental_analysis import ratios as fundamental_ratios, search as fundamental_search
+from fundamental_analysis import _free_cash_flow, calculate_dcf
 
 app = FastAPI(
     title="Financial Market Anomaly Detection API",
     description="API for detecting and analyzing unusual stock market activity",
     version="1.0.0"
 )
+
+
+def _fundamental_ticker(ticker: str) -> str:
+    value = ticker.strip().upper()
+    if not _valid_symbol(value):
+        raise HTTPException(status_code=400, detail="Invalid ticker symbol")
+    return value
+
+
+@app.get("/fundamentals/search")
+def fundamentals_search(q: str = Query("", max_length=80), limit: int = Query(20, ge=1, le=50)):
+    return {"data": fundamental_search(q, limit)}
+
+
+@app.get("/fundamentals/company")
+def fundamentals_company(ticker: str = Query(..., min_length=1)):
+    return fundamental_company(_fundamental_ticker(ticker))
+
+
+@app.get("/fundamentals/financials")
+def fundamentals_financials(ticker: str = Query(..., min_length=1), period: str = Query("annual")):
+    if period not in {"annual", "quarterly"}:
+        raise HTTPException(status_code=400, detail="Period must be annual or quarterly")
+    return fundamental_financials(_fundamental_ticker(ticker), period)
+
+
+@app.get("/fundamentals/ratios")
+def fundamentals_ratios(ticker: str = Query(..., min_length=1)):
+    return fundamental_ratios(_fundamental_ticker(ticker))
+
+
+@app.get("/fundamentals/valuation")
+def fundamentals_valuation(ticker: str = Query(..., min_length=1)):
+    symbol = _fundamental_ticker(ticker)
+    result = fundamental_ratios(symbol)
+    cash = fundamental_financials(symbol, "annual").get("cash_flow", [])
+    flow = [_free_cash_flow(row.get("Operating Cash Flow"), row.get("Capital Expenditure")) for row in cash
+            if row.get("Operating Cash Flow") is not None and row.get("Capital Expenditure") is not None]
+    shares = fundamental_company(symbol).get("shares_outstanding")
+    estimate = calculate_dcf(flow, shares_outstanding=shares)
+    return {"ticker": symbol, "metrics": result["values"], "estimate": estimate,
+            "message": "Estimated range based on transparent assumptions; not a guaranteed fair value." if estimate else "DCF estimate unavailable until sufficient historical cash-flow data is present.",
+            "source": result["source"], "last_updated": result["last_updated"]}
+
+
+@app.get("/fundamentals/peers")
+def fundamentals_peers(ticker: str = Query(..., min_length=1)):
+    return fundamental_peers(_fundamental_ticker(ticker))
+
+
+@app.get("/fundamentals/analysis")
+def fundamentals_analysis(ticker: str = Query(..., min_length=1)):
+    return fundamental_analysis(_fundamental_ticker(ticker))
 
 
 def _trusted_origins():
@@ -797,7 +854,11 @@ def get_news(
         article["summary"] = _clean_news_text(article.get("summary", ""))
         article_text = f"{article['headline']} {article['summary']}"
         published = pd.to_datetime(article.get("published_at"), errors="coerce", utc=True)
-        relevance = 1.0 if company.lower() in article_text.lower() else 0.8 if short_symbol.lower() in article_text.lower() else 0.5
+        text_lower = article_text.lower()
+        aliases = [short_symbol.lower()]
+        if ticker.endswith((".NS", ".BO")):
+            aliases.append("ril" if short_symbol == "RELIANCE" else short_symbol.lower())
+        relevance = 1.0 if company.lower() in text_lower else 0.8 if any(re.search(rf"\b{re.escape(alias)}\b", text_lower) for alias in aliases) else 0.5
         article.update({
             "sentiment": _news_sentiment(article_text),
             "sentiment_estimated": True,

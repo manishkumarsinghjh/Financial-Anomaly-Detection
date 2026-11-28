@@ -24,6 +24,7 @@ import {
 } from 'recharts'
 
 import './App.css'
+import FundamentalAnalysis from './FundamentalAnalysis'
 
 const TICKERS = [
   ['RELIANCE.NS', 'Reliance Industries'],
@@ -265,7 +266,7 @@ function AnomalyDot({ cx, cy, payload, onSelect }) {
   )
 }
 
-function AnomalyDetailsModal({ anomaly, stockName, interval, marketData, news, newsLoading, investigation, investigationLoading, onClose, onLabel }) {
+function AnomalyDetailsModal({ anomaly, stockName, marketData, news, newsLoading, investigation, investigationLoading, onClose, onLabel }) {
   if (!anomaly) return null
 
   const eventIndex = marketData.findIndex((item) => item.date === anomaly.date)
@@ -342,6 +343,7 @@ function AnomalyDetailsModal({ anomaly, stockName, interval, marketData, news, n
 }
 
 function App() {
+  const [view, setView] = useState('anomaly')
   const [data, setData] = useState(null)
   const [stockData, setStockData] = useState([])
   const [anomalyRecords, setAnomalyRecords] = useState([])
@@ -596,6 +598,7 @@ function App() {
   const scrollToSection = (selector) => document.querySelector(selector)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
   const sortIndicator = (key) => key !== sortKey ? '↕' : sortDirection === 'asc' ? '↑' : '↓'
 
+  if (view === 'fundamentals') return <FundamentalAnalysis onBack={() => setView('anomaly')} />
   if (!data && (loading || loadedMarketKey !== `${ticker}:${interval}`)) return <div className="loading-screen"><h2>Loading market data...</h2><p>Fetching {ticker} · {interval} candles...</p></div>
   if (!data && error) return <div className="loading-screen"><h2>Failed to load data</h2><p>{error}</p></div>
 
@@ -603,7 +606,7 @@ function App() {
     <div className="dashboard">
       <aside className="sidebar">
         <h2 className="logo">Fin<span>Guard</span></h2>
-        <nav className="working-nav"><button type="button" className="nav-item active" onClick={() => scrollToSection('.topbar')}>Dashboard</button><button type="button" className="nav-item" onClick={() => scrollToSection('.overview')}>Market Overview</button><button type="button" className="nav-item" onClick={() => scrollToSection('.filter-panel')}>Anomaly Detection</button><button type="button" className="nav-item" onClick={() => scrollToSection('.anomaly-section')}>Investigation</button></nav>
+        <nav className="working-nav"><button type="button" className="nav-item active" onClick={() => scrollToSection('.topbar')}>Dashboard</button><button type="button" className="nav-item" onClick={() => scrollToSection('.overview')}>Market Overview</button><button type="button" className="nav-item" onClick={() => scrollToSection('.filter-panel')}>Anomaly Detection</button><button type="button" className="nav-item" onClick={() => scrollToSection('.anomaly-section')}>Investigation</button><button type="button" className="nav-item fundamental-nav" onClick={() => setView('fundamentals')}>Fundamental Analysis</button></nav>
         <nav><div className="nav-item active">◉ Dashboard</div><div className="nav-item">◌ Market Overview</div><div className="nav-item">⌁ Anomaly Detection</div><div className="nav-item">▣ Investigation</div></nav>
         <div className="sidebar-bottom"><div className="nav-item">⚙ Settings</div></div>
       </aside>
