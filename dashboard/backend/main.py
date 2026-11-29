@@ -24,16 +24,29 @@ from hybrid_detector import run_hybrid, DETECTION_MODES
 from walk_forward_validation import validate_walk_forward
 from model_evaluation import load_labels, save_label, evaluate_predictions, LABELS
 from anomaly_explainer import explain_anomaly
-from fundamental_analysis import analysis as fundamental_analysis, company as fundamental_company
-from fundamental_analysis import financials as fundamental_financials, peers as fundamental_peers
-from fundamental_analysis import ratios as fundamental_ratios, search as fundamental_search
-from fundamental_analysis import _free_cash_flow, calculate_dcf
+try:
+    from .fundamental_analysis import analysis as fundamental_analysis, company as fundamental_company
+    from .fundamental_analysis import financials as fundamental_financials, peers as fundamental_peers
+    from .fundamental_analysis import ratios as fundamental_ratios, search as fundamental_search
+    from .fundamental_analysis import _free_cash_flow, calculate_dcf
+except ImportError:
+    # Supports `uvicorn main:app` when running from dashboard/backend locally.
+    from fundamental_analysis import analysis as fundamental_analysis, company as fundamental_company
+    from fundamental_analysis import financials as fundamental_financials, peers as fundamental_peers
+    from fundamental_analysis import ratios as fundamental_ratios, search as fundamental_search
+    from fundamental_analysis import _free_cash_flow, calculate_dcf
 
 app = FastAPI(
     title="Financial Market Anomaly Detection API",
     description="API for detecting and analyzing unusual stock market activity",
     version="1.0.0"
 )
+
+
+@app.get("/")
+def api_root():
+    """Provide a useful response instead of FastAPI's default 404 at the API root."""
+    return {"service": "financial-market-anomaly-detection-api", "status": "ok", "docs": "/docs"}
 
 
 def _fundamental_ticker(ticker: str) -> str:
