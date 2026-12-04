@@ -28,13 +28,10 @@ body {
   flex-direction: column;
 }
 
-.sidebar > nav:not(.working-nav) {
-  display: none;
-}
-
 .working-nav .nav-item {
   width: 100%;
   border: 0;
+  background: transparent;
   text-align: left;
   font: inherit;
 }
@@ -62,10 +59,6 @@ body {
 .nav-item.active {
   background: #1b2638;
   color: #69a5ff;
-}
-
-.sidebar-bottom {
-  margin-top: auto;
 }
 
 /* Main Content */
@@ -1424,4 +1417,16 @@ body {
   .anomaly-modal {
     padding: 20px;
   }
+}
+
+.market-loading-banner {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  padding: 10px 16px;
+  margin-bottom: 16px;
+  border: 1px solid #334155;
+  border-radius: 8px;
+  background: #172033;
+  color: #93c5fd;
 }

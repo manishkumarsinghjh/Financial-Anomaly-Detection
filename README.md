@@ -72,6 +72,8 @@ Backend API: http://127.0.0.1:8000
 
 API Documentation: http://127.0.0.1:8000/docs
 
+Saving manual anomaly labels requires the `LABEL_API_TOKEN` environment variable; the dashboard asks for the same value.
+
 ## Run Frontend
 
 From the frontend directory:

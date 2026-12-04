@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import { apiClient } from './api/client'
 import {
   CandlestickSeries,
@@ -77,10 +77,18 @@ const formatMetric = (value, maximumFractionDigits = 2) => {
   return numericValue.toLocaleString('en-IN', { maximumFractionDigits })
 }
 
+const MARKETS = { NS: ['NSE', '₹'], BO: ['BSE', '₹'], L: ['LSE', 'GBp '], T: ['TSE', '¥'], HK: ['HKEX', 'HK$'] }
+const marketFor = (symbol = '') => {
+  if (symbol.startsWith('^')) return ['Index', '']
+  return symbol.includes('.') ? MARKETS[symbol.split('.').pop()] || ['Other', ''] : ['US', '$']
+}
+// shortcut: one currency per screen, set when a ticker finishes loading; pass it as a prop if two tickers are ever shown together.
+let currencyPrefix = '₹'
+
 const formatCurrency = (value) => {
   const numericValue = Number(value)
   if (!Number.isFinite(numericValue)) return 'N/A'
-  return `₹${numericValue.toLocaleString('en-IN', {
+  return `${currencyPrefix}${numericValue.toLocaleString('en-IN', {
     minimumFractionDigits: 2, maximumFractionDigits: 2,
   })}`
 }
@@ -123,7 +131,8 @@ const isDateInBounds = (date, bounds) => {
   return true
 }
 
-function CandlestickChart({ data, onSelect }) {
+// memo: typing in the ticker search must not re-render the heavy charts.
+const CandlestickChart = memo(function CandlestickChart({ data, onSelect }) {
   const containerRef = useRef(null)
   const [hover, setHover] = useState(null)
 
@@ -201,7 +210,7 @@ function CandlestickChart({ data, onSelect }) {
       )}
     </div>
   )
-}
+})
 
 function ChartTooltip({ active, payload, label }) {
   if (!active || !payload?.length) return null
@@ -342,6 +351,23 @@ function AnomalyDetailsModal({ anomaly, stockName, marketData, news, newsLoading
   )
 }
 
+const PriceChart = memo(function PriceChart({ data, visibleStockData, onSelect }) {
+  return (
+        <section className="chart-section"><div className="section-heading"><div><h2>Stock Analysis</h2><p>{visibleStockData.length} observations in selected range</p></div><span>{data.stock} · {data.interval}</span></div><div className="stock-chart-container"><div className="chart-info"><h3>{data.stock} Stock Price</h3><p>Latest Price: {formatCurrency(data.latest_price)}</p></div>{visibleStockData.length ? <ResponsiveContainer width="100%" height={380}><LineChart data={visibleStockData} margin={{ top: 20, right: 20, left: 0, bottom: 10 }}><CartesianGrid strokeDasharray="3 3" stroke="#2d3748" /><XAxis dataKey="date" tickFormatter={formatShortDate} tick={{ fill: '#9ca3af', fontSize: 12 }} tickLine={false} axisLine={false} minTickGap={40} /><YAxis domain={['auto', 'auto']} tick={{ fill: '#9ca3af', fontSize: 12 }} tickLine={false} axisLine={false} /><Tooltip content={<ChartTooltip />} shared={false} cursor={{ stroke: '#64748b' }} /><Legend content={<ChartLegend />} /><Line type="monotone" dataKey="price" stroke="#38bdf8" strokeWidth={2} dot={false} activeDot={{ r: 5 }} name="Price" /><Line type="monotone" dataKey="anomalyPrice" stroke="transparent" strokeWidth={0} connectNulls={false} dot={(props) => <AnomalyDot {...props} onSelect={onSelect} />} activeDot={{ r: 7, fill: '#ff6577', stroke: '#ffffff', strokeWidth: 2 }} name="Anomaly" /></LineChart></ResponsiveContainer> : <div className="chart-empty-state">No stock observations match the active filters.</div>}</div></section>
+  )
+})
+
+const MarketAnalytics = memo(function MarketAnalytics({ visibleStockData, categoryData, timelineData }) {
+  return (
+        <section className="analytics-section"><div className="section-heading"><div><h2>Market Analytics</h2><p>Derived from the selected historical records and anomaly events.</p></div></div><div className="analytics-grid">
+          <div className="analytics-card analytics-card-wide"><h3>Daily Returns</h3><ResponsiveContainer width="100%" height={250}><LineChart data={visibleStockData}><CartesianGrid strokeDasharray="3 3" stroke="#2d3748" /><XAxis dataKey="date" tickFormatter={formatShortDate} tick={{ fill: '#9ca3af', fontSize: 11 }} tickLine={false} axisLine={false} minTickGap={40} /><YAxis tick={{ fill: '#9ca3af', fontSize: 11 }} tickLine={false} axisLine={false} /><Tooltip content={<AnalyticsTooltip />} /><Line type="monotone" dataKey="dailyReturn" name="Return %" stroke="#50d49a" dot={false} connectNulls /></LineChart></ResponsiveContainer></div>
+          <div className="analytics-card analytics-card-wide"><h3>Trading Volume</h3><ResponsiveContainer width="100%" height={250}><BarChart data={visibleStockData}><CartesianGrid strokeDasharray="3 3" stroke="#2d3748" /><XAxis dataKey="date" tickFormatter={formatShortDate} tick={{ fill: '#9ca3af', fontSize: 11 }} tickLine={false} axisLine={false} minTickGap={40} /><YAxis tick={{ fill: '#9ca3af', fontSize: 11 }} tickLine={false} axisLine={false} /><Tooltip content={<AnalyticsTooltip />} /><Bar dataKey="volume" name="Volume" fill="#a78bfa" /></BarChart></ResponsiveContainer></div>
+          <div className="analytics-card"><h3>Anomaly Categories</h3>{categoryData.length ? <ResponsiveContainer width="100%" height={250}><PieChart><Pie data={categoryData} dataKey="count" nameKey="name" cx="50%" cy="50%" outerRadius={82} label={({ name, percent }) => `${name} ${(percent * 100).toFixed(0)}%`}>{categoryData.map((item, index) => <Cell key={item.name} fill={CATEGORY_COLORS[index % CATEGORY_COLORS.length]} />)}</Pie><Tooltip content={<AnalyticsTooltip />} /></PieChart></ResponsiveContainer> : <div className="analytics-empty-state">No category data for the active filters.</div>}</div>
+          <div className="analytics-card"><h3>Anomaly Timeline</h3>{timelineData.length ? <ResponsiveContainer width="100%" height={250}><BarChart data={timelineData}><CartesianGrid strokeDasharray="3 3" stroke="#2d3748" /><XAxis dataKey="month" tick={{ fill: '#9ca3af', fontSize: 11 }} tickLine={false} axisLine={false} /><YAxis allowDecimals={false} tick={{ fill: '#9ca3af', fontSize: 11 }} tickLine={false} axisLine={false} /><Tooltip content={<AnalyticsTooltip />} /><Bar dataKey="count" name="Anomalies" fill="#ff6577" radius={[4, 4, 0, 0]} /></BarChart></ResponsiveContainer> : <div className="analytics-empty-state">No anomaly timeline data.</div>}</div>
+        </div></section>
+  )
+})
+
 function App() {
   const [view, setView] = useState('anomaly')
   const [data, setData] = useState(null)
@@ -375,7 +401,6 @@ function App() {
   const [page, setPage] = useState(1)
   const [pageSize, setPageSize] = useState(10)
   const [selectedAnomaly, setSelectedAnomaly] = useState(null)
-  const [loading, setLoading] = useState(true)
   const [loadedMarketKey, setLoadedMarketKey] = useState('')
   const [marketError, setMarketError] = useState('')
   const [error, setError] = useState(null)
@@ -404,8 +429,10 @@ function App() {
 
   useEffect(() => {
     const requestKey = `${ticker}:${interval}:${detectionMode}`
+    let activeRequest = true
     apiClient.get('/market', { params: { ticker, interval, detection_mode: detectionMode } })
       .then(({ data: market }) => {
+        if (!activeRequest) return
         const stockArray = market.data || []
         const anomalies = (market.anomalies || []).map((item) => ({
           date: item.Date,
@@ -452,23 +479,24 @@ function App() {
             anomalyDetails: anomaly ?? null,
           }
         })
-        setData({ stock: market.ticker, name: market.name, ...market.summary })
+        currencyPrefix = marketFor(market.ticker)[1]
+        setData({ stock: market.ticker, name: market.name, interval: market.interval, ...market.summary })
         setAnomalyRecords(anomalies)
         setStockData(formattedStock)
         hasMarketDataRef.current = true
         setLoadedMarketKey(requestKey)
         setMarketError('')
         setError(null)
-        setLoading(false)
       })
       .catch((err) => {
+        if (!activeRequest) return
         console.error('API Error:', err)
         const message = err.response?.data?.detail || err.message
         setMarketError(`${ticker} · ${interval}: ${message}`)
         if (!hasMarketDataRef.current) setError(message)
         setLoadedMarketKey(requestKey)
-        setLoading(false)
       })
+    return () => { activeRequest = false }
   }, [ticker, interval, detectionMode])
 
   useEffect(() => {
@@ -503,7 +531,7 @@ function App() {
     const investigationKey = `${ticker}:${selectedAnomaly.date}:${interval}`
     let activeRequest = true
       apiClient.get('/investigate', {
-      params: { ticker, date: selectedAnomaly.date.slice(0, 10), interval },
+      params: { ticker, date: selectedAnomaly.date, interval },
     })
       .then(({ data: result }) => {
         if (!activeRequest) return
@@ -591,29 +619,35 @@ function App() {
     setPage(1)
   }
   const saveAnomalyLabel = (label, anomaly) => {
-    apiClient.post('/anomaly-label', { ticker, interval, timestamp: anomaly.date, label })
-      .then(() => window.alert(`Saved label: ${label}`))
-      .catch((labelError) => window.alert(labelError.response?.data?.detail || 'Unable to save label'))
+    const token = window.sessionStorage.getItem('labelToken') || window.prompt('Enter the label access token')
+    if (!token) return
+    apiClient.post('/anomaly-label', { ticker, interval, timestamp: anomaly.date, label }, { headers: { 'X-Label-Token': token } })
+      .then(() => { window.sessionStorage.setItem('labelToken', token); window.alert(`Saved label: ${label}`) })
+      .catch((labelError) => {
+        window.sessionStorage.removeItem('labelToken')
+        window.alert(labelError.response?.data?.detail || 'Unable to save label')
+      })
   }
   const scrollToSection = (selector) => document.querySelector(selector)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
   const sortIndicator = (key) => key !== sortKey ? '↕' : sortDirection === 'asc' ? '↑' : '↓'
 
   if (view === 'fundamentals') return <FundamentalAnalysis onBack={() => setView('anomaly')} />
-  if (!data && (loading || loadedMarketKey !== `${ticker}:${interval}`)) return <div className="loading-screen"><h2>Loading market data...</h2><p>Fetching {ticker} · {interval} candles...</p></div>
-  if (!data && error) return <div className="loading-screen"><h2>Failed to load data</h2><p>{error}</p></div>
+  if (!data && !error) return <div className="loading-screen" role="status"><h2>Loading market data...</h2><p>Fetching {ticker} · {interval} candles...</p><p>The first load can take up to 30 seconds while the server wakes up.</p></div>
+  if (!data) return <div className="loading-screen"><h2>Failed to load data</h2><p>{error}</p></div>
+
+  const [exchange] = marketFor(data.stock)
 
   return (
     <div className="dashboard">
       <aside className="sidebar">
         <h2 className="logo">Fin<span>Guard</span></h2>
         <nav className="working-nav"><button type="button" className="nav-item active" onClick={() => scrollToSection('.topbar')}>Dashboard</button><button type="button" className="nav-item" onClick={() => scrollToSection('.overview')}>Market Overview</button><button type="button" className="nav-item" onClick={() => scrollToSection('.filter-panel')}>Anomaly Detection</button><button type="button" className="nav-item" onClick={() => scrollToSection('.anomaly-section')}>Investigation</button><button type="button" className="nav-item fundamental-nav" onClick={() => setView('fundamentals')}>Fundamental Analysis</button></nav>
-        <nav><div className="nav-item active">◉ Dashboard</div><div className="nav-item">◌ Market Overview</div><div className="nav-item">⌁ Anomaly Detection</div><div className="nav-item">▣ Investigation</div></nav>
-        <div className="sidebar-bottom"><div className="nav-item">⚙ Settings</div></div>
       </aside>
       <main className="main-content">
-        <header className="topbar"><div><h1>Financial Anomaly Dashboard</h1><p>Market intelligence & anomaly monitoring</p></div><div className="status"><span className="status-dot" />System Online</div></header>
+        <header className="topbar"><div><h1>Financial Anomaly Dashboard</h1><p>Market intelligence & anomaly monitoring</p></div><div className="status" role="status"><span className="status-dot" />{marketError ? 'Data unavailable' : 'Data connected'}</div></header>
+        {loadedMarketKey !== `${ticker}:${interval}:${detectionMode}` && <div className="market-loading-banner" role="status">Loading {ticker} · {interval} · {detectionMode}…</div>}
         {marketError && <div className="market-error-banner"><strong>Market data unavailable</strong><span>{marketError}. Showing the last available dataset.</span></div>}
-        <section className="overview"><h2>Market Overview</h2><p>{data.stock} · NSE</p><div className="cards">
+        <section className="overview"><h2>Market Overview</h2><p>{data.stock} · {exchange}</p><div className="cards">
           <div className="stat-card"><p>Total Records</p><h2>{data.total_records.toLocaleString('en-IN')}</h2><span>Market data points</span></div>
           <div className="stat-card"><p>Anomalies Detected</p><h2 className="red">{data.total_anomalies}</h2><span>Unusual market events</span></div>
           <div className="stat-card"><p>Normal Records</p><h2 className="green">{data.normal_records.toLocaleString('en-IN')}</h2><span>Normal market behavior</span></div>
@@ -641,7 +675,7 @@ function App() {
           <label className="filter-field"><span>To</span><input type="date" value={dateTo} onChange={(event) => { setDateTo(event.target.value); setPeriod('custom') }} /></label>
         </div><div className="active-filters"><span className="active-filter-label">Active:</span><span>{period === 'all' && !dateFrom && !dateTo ? 'All dates' : period === 'custom' ? `${dateFrom || 'start'} → ${dateTo || 'latest'}` : PERIODS.find((item) => item.value === period)?.label}</span><span>{category === 'all' ? 'All categories' : category}</span><span>{search ? `Search: ${search}` : 'No search'}</span></div></section>
 
-        <section className="chart-section"><div className="section-heading"><div><h2>Stock Analysis</h2><p>{visibleStockData.length} observations in selected range</p></div><span>{data.stock} · 5Y</span></div><div className="stock-chart-container"><div className="chart-info"><h3>{data.stock} Stock Price</h3><p>Latest Price: {formatCurrency(data.latest_price)}</p></div>{visibleStockData.length ? <ResponsiveContainer width="100%" height={380}><LineChart data={visibleStockData} margin={{ top: 20, right: 20, left: 0, bottom: 10 }}><CartesianGrid strokeDasharray="3 3" stroke="#2d3748" /><XAxis dataKey="date" tickFormatter={formatShortDate} tick={{ fill: '#9ca3af', fontSize: 12 }} tickLine={false} axisLine={false} minTickGap={40} /><YAxis domain={['auto', 'auto']} tick={{ fill: '#9ca3af', fontSize: 12 }} tickLine={false} axisLine={false} /><Tooltip content={<ChartTooltip />} shared={false} cursor={{ stroke: '#64748b' }} /><Legend content={<ChartLegend />} /><Line type="monotone" dataKey="price" stroke="#38bdf8" strokeWidth={2} dot={false} activeDot={{ r: 5 }} name="Price" /><Line type="monotone" dataKey="anomalyPrice" stroke="transparent" strokeWidth={0} connectNulls={false} dot={(props) => <AnomalyDot {...props} onSelect={setSelectedAnomaly} />} activeDot={{ r: 7, fill: '#ff6577', stroke: '#ffffff', strokeWidth: 2 }} name="Anomaly" /></LineChart></ResponsiveContainer> : <div className="chart-empty-state">No stock observations match the active filters.</div>}</div></section>
+        <PriceChart data={data} visibleStockData={visibleStockData} onSelect={setSelectedAnomaly} />
 
         <section className="anomaly-section">
           <div className="anomaly-section-heading"><div><h2>Recent Anomalies</h2><p>Showing {filteredAnomalies.length} of {anomalyRecords.length} detected events</p></div></div>
@@ -655,12 +689,7 @@ function App() {
           </div>
         </section>
 
-        <section className="analytics-section"><div className="section-heading"><div><h2>Market Analytics</h2><p>Derived from the selected historical records and anomaly events.</p></div></div><div className="analytics-grid">
-          <div className="analytics-card analytics-card-wide"><h3>Daily Returns</h3><ResponsiveContainer width="100%" height={250}><LineChart data={visibleStockData}><CartesianGrid strokeDasharray="3 3" stroke="#2d3748" /><XAxis dataKey="date" tickFormatter={formatShortDate} tick={{ fill: '#9ca3af', fontSize: 11 }} tickLine={false} axisLine={false} minTickGap={40} /><YAxis tick={{ fill: '#9ca3af', fontSize: 11 }} tickLine={false} axisLine={false} /><Tooltip content={<AnalyticsTooltip />} /><Line type="monotone" dataKey="dailyReturn" name="Return %" stroke="#50d49a" dot={false} connectNulls /></LineChart></ResponsiveContainer></div>
-          <div className="analytics-card analytics-card-wide"><h3>Trading Volume</h3><ResponsiveContainer width="100%" height={250}><BarChart data={visibleStockData}><CartesianGrid strokeDasharray="3 3" stroke="#2d3748" /><XAxis dataKey="date" tickFormatter={formatShortDate} tick={{ fill: '#9ca3af', fontSize: 11 }} tickLine={false} axisLine={false} minTickGap={40} /><YAxis tick={{ fill: '#9ca3af', fontSize: 11 }} tickLine={false} axisLine={false} /><Tooltip content={<AnalyticsTooltip />} /><Bar dataKey="volume" name="Volume" fill="#a78bfa" /></BarChart></ResponsiveContainer></div>
-          <div className="analytics-card"><h3>Anomaly Categories</h3>{categoryData.length ? <ResponsiveContainer width="100%" height={250}><PieChart><Pie data={categoryData} dataKey="count" nameKey="name" cx="50%" cy="50%" outerRadius={82} label={({ name, percent }) => `${name} ${(percent * 100).toFixed(0)}%`}>{categoryData.map((item, index) => <Cell key={item.name} fill={CATEGORY_COLORS[index % CATEGORY_COLORS.length]} />)}</Pie><Tooltip content={<AnalyticsTooltip />} /></PieChart></ResponsiveContainer> : <div className="analytics-empty-state">No category data for the active filters.</div>}</div>
-          <div className="analytics-card"><h3>Anomaly Timeline</h3>{timelineData.length ? <ResponsiveContainer width="100%" height={250}><BarChart data={timelineData}><CartesianGrid strokeDasharray="3 3" stroke="#2d3748" /><XAxis dataKey="month" tick={{ fill: '#9ca3af', fontSize: 11 }} tickLine={false} axisLine={false} /><YAxis allowDecimals={false} tick={{ fill: '#9ca3af', fontSize: 11 }} tickLine={false} axisLine={false} /><Tooltip content={<AnalyticsTooltip />} /><Bar dataKey="count" name="Anomalies" fill="#ff6577" radius={[4, 4, 0, 0]} /></BarChart></ResponsiveContainer> : <div className="analytics-empty-state">No anomaly timeline data.</div>}</div>
-        </div></section>
+        <MarketAnalytics visibleStockData={visibleStockData} categoryData={categoryData} timelineData={timelineData} />
         <section className="chart-section candlestick-section"><div className="section-heading"><div><h2>Market Chart</h2><p>{visibleStockData.length} {interval} candles · crosshair, volume and anomaly markers</p></div><span>{ticker}</span></div><div className="stock-chart-container"><div className="chart-info"><h3>{data.name || ticker}</h3><p>Latest Price: {formatCurrency(data.latest_price)}</p></div>{visibleStockData.length ? <CandlestickChart data={visibleStockData} onSelect={setSelectedAnomaly} /> : <div className="chart-empty-state">No market observations match the active filters.</div>}</div></section>
         <section className="news-section"><div className="section-heading"><div><h2>News Intelligence</h2><p>Free provider results for {data.name || ticker}. News is potentially related, not proven causal.</p></div><div className="news-controls"><select value={newsSentiment} onChange={(event) => setNewsSentiment(event.target.value)}><option value="All">All sentiment</option><option value="Positive">Positive</option><option value="Negative">Negative</option><option value="Neutral">Neutral</option></select><button type="button" className="reset-button" onClick={() => setNewsRefresh((value) => value + 1)}>Refresh news</button></div></div>{newsLoading ? <div className="news-state">Loading free news sources...</div> : news.data?.length ? <div className="news-grid">{news.data.map((article) => <a className="news-item" href={article.url} target="_blank" rel="noreferrer" key={`${article.url}-${article.published_at}`}><strong>{article.headline}</strong><span>{article.source || 'News source'} · {article.category} · {article.sentiment} (estimated)</span><small>{article.published_at || 'Publication time unavailable'} · Relevance: {article.relevance_label || 'Medium'}{article.time_difference_hours != null ? ` · ${article.time_difference_hours}h from event` : ''}</small><p>{article.summary || 'Open the article for the full story.'}</p></a>)}</div> : <div className="news-state">{news.message || 'No related news found.'}</div>}</section>
       </main>

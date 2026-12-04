@@ -52,7 +52,7 @@ export default function FundamentalAnalysis({ onBack }) {
   useEffect(() => {
     let active = true
     setLoading(true); setError('')
-    Promise.all([
+    Promise.allSettled([
       apiClient.get('/fundamentals/company', { params: { ticker } }),
       apiClient.get('/fundamentals/ratios', { params: { ticker } }),
       apiClient.get('/fundamentals/financials', { params: { ticker, period } }),
@@ -60,7 +60,16 @@ export default function FundamentalAnalysis({ onBack }) {
       apiClient.get('/fundamentals/peers', { params: { ticker } }),
       apiClient.get('/fundamentals/valuation', { params: { ticker } }),
       apiClient.get('/news', { params: { ticker, window_days: 7, sentiment: 'All' } }),
-    ]).then(([c, r, f, a, p, v, n]) => { if (!active) return; setCompany(c.data); setRatios(r.data); setFinancials(f.data); setAnalysis(a.data); setPeers(p.data); setValuation(v.data); setNews(n.data) }).catch((e) => { if (active) setError(e.response?.data?.detail || 'Fundamental data is unavailable for this ticker.') }).finally(() => active && setLoading(false))
+    ]).then((results) => {
+      if (!active) return
+      // One failed request must not hide the others, or leave the previous ticker's numbers on screen.
+      const setters = [setCompany, setRatios, setFinancials, setAnalysis, setPeers, setValuation, setNews]
+      results.forEach((result, index) => setters[index](result.status === 'fulfilled' ? result.value.data : null))
+      const names = ['company profile', 'ratios', 'statements', 'analysis', 'peers', 'valuation', 'news']
+      const failed = names.filter((_, index) => results[index].status === 'rejected')
+      if (failed.length) setError(`Unavailable for ${ticker}: ${failed.join(', ')}.`)
+      setLoading(false)
+    })
     return () => { active = false }
   }, [ticker, period])
 

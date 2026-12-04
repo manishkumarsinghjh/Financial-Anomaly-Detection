@@ -86,7 +86,31 @@ def _statement(ticker, kind, period):
 
 
 def _info(ticker):
-    return _cached(("info", ticker), lambda: yf.Ticker(ticker).info or {})
+    def load():
+        try:
+            return yf.Ticker(ticker).info or {}
+        except Exception:
+            return {}
+    return _cached(("info", ticker), load)
+
+
+# shortcut: used only when Yahoo withholds `info`; extend if more symbols need derived valuation.
+_USD_REPORTERS = {"AAPL", "MSFT", "NVDA", "GOOGL", "AMZN", "TSLA", "META", "AVGO", "JPM", "V", "WMT"}
+
+
+def _default_currency(ticker):
+    if ticker.endswith((".NS", ".BO")):
+        return "INR"
+    return "USD" if ticker in _USD_REPORTERS else None
+
+
+def _per_share_comparable(ticker, info):
+    """True when share price and reported statements use the same currency."""
+    price, reported = info.get("currency"), info.get("financialCurrency")
+    if price and reported:
+        return price == reported
+    # Infosys trades in INR but reports in USD.
+    return _default_currency(ticker) is not None and not ticker.startswith("INFY.")
 
 
 def _history(ticker):
@@ -98,11 +122,14 @@ def company(ticker: str):
     history = _history(ticker)
     closes = pd.to_numeric(history.get("Close"), errors="coerce").dropna() if isinstance(history, pd.DataFrame) else pd.Series(dtype=float)
     price = _number(info.get("currentPrice")) or (_number(closes.iloc[-1]) if not closes.empty else None)
+    shares = _number(info.get("sharesOutstanding")) or _latest(_statement(ticker, "balance_sheet", "annual"), ["Ordinary Shares Number", "Share Issued"])
+    market_cap = _number(info.get("marketCap")) or (price * shares if price and shares else None)
     return {"ticker": ticker, "name": info.get("longName") or info.get("shortName") or ticker,
             "sector": info.get("sector"), "industry": info.get("industry"),
-            "market_cap": _number(info.get("marketCap")), "price": price,
-            "currency": info.get("currency"), "52_week_high": _number(info.get("fiftyTwoWeekHigh")),
-            "52_week_low": _number(info.get("fiftyTwoWeekLow")), "shares_outstanding": _number(info.get("sharesOutstanding")),
+            "market_cap": market_cap, "price": price,
+            "currency": info.get("currency") or _default_currency(ticker), "per_share_comparable": _per_share_comparable(ticker, info),
+            "52_week_high": _number(info.get("fiftyTwoWeekHigh")),
+            "52_week_low": _number(info.get("fiftyTwoWeekLow")), "shares_outstanding": shares,
             "summary": info.get("longBusinessSummary"), "website": info.get("website"),
             "source": "Yahoo Finance / yfinance", "last_updated": pd.Timestamp.now(tz="UTC").isoformat()}
 
@@ -135,6 +162,15 @@ def ratios(ticker: str):
     ocf = _latest(cash, ["Operating Cash Flow", "Total Cash From Operating Activities"])
     capex = _latest(cash, ["Capital Expenditure", "Capital Expenditure Reported"])
     quick_assets = current_assets - (_latest(bal, ["Inventory"]) or 0) if current_assets is not None else None
+    pe, pb = _number(info.get("trailingPE")), _number(info.get("priceToBook"))
+    if (pe is None or pb is None) and _per_share_comparable(ticker, info):
+        # Fallback from the latest annual statements when Yahoo withholds the multiples.
+        market_cap = company(ticker)["market_cap"]
+        if pe is None and net_income and net_income > 0:
+            pe = _ratio(market_cap, net_income)
+        if pb is None and equity and equity > 0:
+            pb = _ratio(market_cap, equity)
+    dividend_yield = _number(info.get("dividendYield"))
     values = {
         "roe": _ratio(net_income, equity), "roa": _ratio(net_income, assets),
         "gross_margin": _ratio(gross_profit, revenue), "operating_margin": _ratio(operating_income, revenue),
@@ -143,9 +179,9 @@ def ratios(ticker: str):
         "quick_ratio": _ratio(quick_assets, current_liabilities),
         "interest_coverage": _ratio(ebit, abs(interest) if interest is not None else None),
         "operating_cash_flow": ocf, "free_cash_flow": _free_cash_flow(ocf, capex),
-        "pe": _number(info.get("trailingPE")), "forward_pe": _number(info.get("forwardPE")),
-        "pb": _number(info.get("priceToBook")), "peg": _number(info.get("pegRatio")),
-        "ev_ebitda": _number(info.get("enterpriseToEbitda")), "dividend_yield": _number(info.get("dividendYield")),
+        "pe": pe, "forward_pe": _number(info.get("forwardPE")),
+        "pb": pb, "peg": _number(info.get("pegRatio")),
+        "ev_ebitda": _number(info.get("enterpriseToEbitda")), "dividend_yield": dividend_yield / 100 if dividend_yield is not None else None,  # Yahoo sends percent
     }
     return {"values": {key: _round(value, 4 if key in {"roe", "roa", "gross_margin", "operating_margin", "net_profit_margin", "dividend_yield"} else 2) for key, value in values.items()},
             "reported": {"revenue": revenue, "net_income": net_income, "equity": equity, "debt": debt},
@@ -222,13 +258,6 @@ def calculate_dcf(free_cash_flow, growth_rate=0.08, discount_rate=0.10, terminal
             "estimated_range": [_round(per_share * 0.8, 2), _round(per_share * 1.2, 2)] if per_share is not None else None,
             "assumptions": {"growth_rate": growth_rate, "discount_rate": discount_rate, "terminal_growth": terminal_growth, "projection_years": years},
             "estimated": True}
-
-
-def search(query: str, limit=20):
-    query = (query or "").strip().upper()
-    candidates = ["RELIANCE.NS", "TCS.NS", "INFY.NS", "HDFCBANK.NS", "AAPL", "MSFT", "NVDA", "GOOGL", "AMZN", "TSLA"]
-    return [{"ticker": symbol, "name": symbol.replace(".NS", ""), "market": "India" if symbol.endswith(".NS") else "USA"}
-            for symbol in candidates if not query or query in symbol][:limit]
 
 
 def peers(ticker: str):

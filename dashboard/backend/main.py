@@ -1,8 +1,9 @@
 
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, Header, HTTPException, Query
 from pathlib import Path
 import pandas as pd
 import numpy as np
+import hmac
 import os
 import re
 import time
@@ -11,6 +12,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 import html
 import sys
+from concurrent.futures import ThreadPoolExecutor
 import yfinance as yf
 from urllib.parse import urlparse
 from fastapi.middleware.cors import CORSMiddleware
@@ -27,13 +29,13 @@ from anomaly_explainer import explain_anomaly
 try:
     from .fundamental_analysis import analysis as fundamental_analysis, company as fundamental_company
     from .fundamental_analysis import financials as fundamental_financials, peers as fundamental_peers
-    from .fundamental_analysis import ratios as fundamental_ratios, search as fundamental_search
+    from .fundamental_analysis import ratios as fundamental_ratios
     from .fundamental_analysis import _free_cash_flow, calculate_dcf
 except ImportError:
     # Supports `uvicorn main:app` when running from dashboard/backend locally.
     from fundamental_analysis import analysis as fundamental_analysis, company as fundamental_company
     from fundamental_analysis import financials as fundamental_financials, peers as fundamental_peers
-    from fundamental_analysis import ratios as fundamental_ratios, search as fundamental_search
+    from fundamental_analysis import ratios as fundamental_ratios
     from fundamental_analysis import _free_cash_flow, calculate_dcf
 
 app = FastAPI(
@@ -58,7 +60,9 @@ def _fundamental_ticker(ticker: str) -> str:
 
 @app.get("/fundamentals/search")
 def fundamentals_search(q: str = Query("", max_length=80), limit: int = Query(20, ge=1, le=50)):
-    return {"data": fundamental_search(q, limit)}
+    matches = search_tickers(q=q, market="All", limit=limit)["data"]
+    return {"data": [{"ticker": item["symbol"], "name": item["name"], "market": item["market"]}
+                     for item in matches if item["quote_type"] == "EQUITY" and not item["symbol"].startswith("^")]}
 
 
 @app.get("/fundamentals/company")
@@ -83,10 +87,12 @@ def fundamentals_valuation(ticker: str = Query(..., min_length=1)):
     symbol = _fundamental_ticker(ticker)
     result = fundamental_ratios(symbol)
     cash = fundamental_financials(symbol, "annual").get("cash_flow", [])
-    flow = [_free_cash_flow(row.get("Operating Cash Flow"), row.get("Capital Expenditure")) for row in cash
+    # Provider rows are newest first; calculate_dcf expects oldest first.
+    flow = [_free_cash_flow(row.get("Operating Cash Flow"), row.get("Capital Expenditure")) for row in reversed(cash)
             if row.get("Operating Cash Flow") is not None and row.get("Capital Expenditure") is not None]
-    shares = fundamental_company(symbol).get("shares_outstanding")
-    estimate = calculate_dcf(flow, shares_outstanding=shares)
+    profile = fundamental_company(symbol)
+    comparable = profile.get("per_share_comparable", True)
+    estimate = calculate_dcf(flow, shares_outstanding=profile.get("shares_outstanding") if comparable else None)
     return {"ticker": symbol, "metrics": result["values"], "estimate": estimate,
             "message": "Estimated range based on transparent assumptions; not a guaranteed fair value." if estimate else "DCF estimate unavailable until sufficient historical cash-flow data is present.",
             "source": result["source"], "last_updated": result["last_updated"]}
@@ -246,6 +252,7 @@ SUPPORTED_INTERVALS = {
 _MARKET_CACHE = {}
 _SEARCH_CACHE = {}
 _NEWS_CACHE = {}
+_ANALYSIS_CACHE = {}
 _CACHE_TTL_SECONDS = 300
 
 
@@ -296,11 +303,7 @@ def _load_market_frame(ticker, interval):
         return cached["frame"].copy()
 
     interval_config = SUPPORTED_INTERVALS[interval]
-    if ticker == "RELIANCE.NS" and interval == "1D":
-        frame = load_stock_data().rename(columns={"Adj Close": "Adj_Close"})
-        frame = frame[["Date", "Open", "High", "Low", "Close", "Volume", "Adj_Close"]].copy()
-        frame["Date"] = pd.to_datetime(frame["Date"], errors="coerce", utc=True).dt.strftime("%Y-%m-%dT00:00:00Z")
-    else:
+    try:
         downloaded = yf.download(
             ticker,
             period=interval_config["period"],
@@ -310,6 +313,15 @@ def _load_market_frame(ticker, interval):
             threads=False,
         )
         frame = _normalise_yfinance_frame(downloaded)
+    except Exception as error:
+        print(f"Market download failed for {ticker} {interval}: {error}")
+        frame = pd.DataFrame()
+
+    # The bundled CSV is only an offline fallback; it goes stale.
+    if frame.empty and ticker == "RELIANCE.NS" and interval == "1D":
+        frame = load_stock_data().rename(columns={"Adj Close": "Adj_Close"})
+        frame = frame[["Date", "Open", "High", "Low", "Close", "Volume", "Adj_Close"]].copy()
+        frame["Date"] = pd.to_datetime(frame["Date"], errors="coerce", utc=True).dt.strftime("%Y-%m-%dT00:00:00Z")
 
     if interval_config.get("aggregate"):
         frame = _aggregate_ohlcv(frame, interval_config["aggregate"])
@@ -326,6 +338,18 @@ def _investigation_reason(row):
 
 
 def _analyse_market_frame(frame, existing_report=None, ticker="RELIANCE.NS", interval="1D", detection_mode="Balanced"):
+    # The last candle is part of the key, so refreshed market data is re-analysed.
+    key = (ticker, interval, detection_mode, existing_report is not None, len(frame), tuple(frame.iloc[-1].astype(str)))
+    cached = _ANALYSIS_CACHE.get(key)
+    if cached is None:
+        cached = _run_analysis(frame, existing_report, ticker, interval, detection_mode)
+        if len(_ANALYSIS_CACHE) >= 32:  # bounds memory on small instances
+            _ANALYSIS_CACHE.clear()
+        _ANALYSIS_CACHE[key] = cached
+    return cached[0].copy(), cached[1].copy()
+
+
+def _run_analysis(frame, existing_report, ticker, interval, detection_mode):
     df, validation = engineer_features(frame, interval=interval)
     feature_frame = df[MODEL_FEATURES].copy()
     usable = feature_frame.notna().all(axis=1) & ~df[["Invalid_Price", "Invalid_OHLC", "Missing_or_Invalid_Volume"]].any(axis=1)
@@ -639,7 +663,8 @@ def get_market_data(
         "name": _symbol_name(ticker),
         "interval": interval,
         "provider_interval": SUPPORTED_INTERVALS[interval]["provider"],
-        "data": _json_records(analysed),
+        # Only the candle columns the dashboard reads; anomaly rows stay complete.
+        "data": _json_records(analysed[["Date", "Open", "High", "Low", "Close", "Volume", "Daily_Return", "Volatility_20"]]),
         "anomalies": _json_records(anomalies),
         "summary": {
             "total_records": len(analysed),
@@ -699,7 +724,12 @@ def get_evaluation(ticker: str = Query("RELIANCE.NS"), interval: str = Query("1D
 
 
 @app.post("/anomaly-label")
-def create_anomaly_label(payload: dict):
+def create_anomaly_label(payload: dict, x_label_token: str = Header("")):
+    expected = os.getenv("LABEL_API_TOKEN", "")
+    if not expected:
+        raise HTTPException(status_code=403, detail="Labelling is disabled: LABEL_API_TOKEN is not set on the server")
+    if not hmac.compare_digest(x_label_token.encode(), expected.encode()):
+        raise HTTPException(status_code=401, detail="Invalid label token")
     required = ["ticker", "interval", "timestamp", "label"]
     if any(not payload.get(key) for key in required):
         raise HTTPException(status_code=400, detail=f"Required fields: {', '.join(required)}")
@@ -848,9 +878,11 @@ def get_news(
     query = f'"{company}" OR "{short_symbol}"'
     records = []
     providers = []
-    for provider, fetcher in [("Google News RSS", lambda: _google_news_articles(query, start, end)), ("GDELT", lambda: _gdelt_articles(query, start, end)), ("Finnhub", lambda: _finnhub_articles(ticker, start, end))]:
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        pending = [("Google News RSS", pool.submit(_google_news_articles, query, start, end)), ("GDELT", pool.submit(_gdelt_articles, query, start, end)), ("Finnhub", pool.submit(_finnhub_articles, ticker, start, end))]
+    for provider, future in pending:
         try:
-            fetched = fetcher()
+            fetched = future.result()
             records.extend(fetched)
             if fetched or provider != "Finnhub":
                 providers.append(provider)
@@ -942,12 +974,18 @@ def _company_events(ticker, event_date):
     return events
 
 
-def _investigation_for_frame(ticker, event_date, interval):
+def _candle_matches(dates, event_date, event_time):
+    """Match the exact intraday candle when a time is given, otherwise the calendar day."""
+    if event_time is None:
+        return dates.map(_date_only) == event_date
+    return pd.to_datetime(dates, errors="coerce", utc=True) == event_time
+
+
+def _investigation_for_frame(ticker, event_date, interval, event_time=None):
     frame = _load_market_frame(ticker, interval)
     analysed, anomalies = _analyse_market_frame(frame, load_anomaly_data() if ticker == "RELIANCE.NS" and interval == "1D" else None, ticker=ticker, interval=interval)
     working = analysed.copy()
-    working["date_only"] = working["Date"].map(_date_only)
-    matches = working.index[working["date_only"] == event_date].tolist()
+    matches = working.index[_candle_matches(working["Date"], event_date, event_time)].tolist()
     if not matches:
         raise HTTPException(status_code=404, detail=f"No market candle found for {ticker} on {event_date}")
     index = matches[0]
@@ -998,23 +1036,25 @@ def _investigation_for_frame(ticker, event_date, interval):
         "trend_before_anomaly_percent": trend_return, "forward_returns": forward_returns,
     }
 
+    news_pool = ThreadPoolExecutor(max_workers=1)
+    news_future = news_pool.submit(get_news, ticker=ticker, date=event_date, window_days=1, sentiment="All")
+    news_pool.shutdown(wait=False)
+
     comparisons = []
     for name, benchmark in _market_context_tickers(ticker):
         try:
             benchmark_frame = _load_market_frame(benchmark, interval)
-            benchmark_frame["date_only"] = benchmark_frame["Date"].map(_date_only)
-            benchmark_rows = benchmark_frame[benchmark_frame["date_only"] == event_date]
-            if benchmark_rows.empty:
+            benchmark_matches = benchmark_frame.index[_candle_matches(benchmark_frame["Date"], event_date, event_time)]
+            if benchmark_matches.empty:
                 continue
             benchmark_frame["close_num"] = pd.to_numeric(benchmark_frame["Close"], errors="coerce")
-            benchmark_index = benchmark_frame.index[benchmark_frame["date_only"] == event_date][0]
+            benchmark_index = benchmark_matches[0]
             benchmark_return = _historical_return(benchmark_frame["close_num"].to_numpy(dtype=float), benchmark_index, 1)
             comparisons.append({"name": name, "ticker": benchmark, "return": benchmark_return})
         except Exception:
             continue
 
-    news_response = get_news(ticker=ticker, date=event_date, window_days=1, sentiment="All")
-    news = news_response.get("data", [])
+    news = news_future.result().get("data", [])
     events = _company_events(ticker, event_date)
     evidence_count = sum(value is not None for value in [event_return, relative_volume, gap, volatility]) + len(news) + len(comparisons) + len(events)
     confidence = "High" if len(news) >= 2 and len(comparisons) >= 1 else "Medium" if evidence_count >= 4 else "Low" if evidence_count else "Insufficient Evidence"
@@ -1060,10 +1100,13 @@ def investigate_anomaly(
         raise HTTPException(status_code=400, detail="Unsupported interval")
     if not event_date:
         raise HTTPException(status_code=400, detail="Invalid anomaly date")
-    cache_key = ("investigation", ticker, event_date, interval)
+    event_time = None
+    if interval not in {"1D", "1W", "1M"} and len(date) > 10:
+        event_time = pd.to_datetime(date, utc=True)
+    cache_key = ("investigation", ticker, event_date, interval, event_time)
     cached = _NEWS_CACHE.get(cache_key)
     if cached and time.time() - cached["created"] < _CACHE_TTL_SECONDS:
         return cached["data"]
-    result = _investigation_for_frame(ticker, event_date, interval)
+    result = _investigation_for_frame(ticker, event_date, interval, event_time)
     _NEWS_CACHE[cache_key] = {"created": time.time(), "data": result}
     return result

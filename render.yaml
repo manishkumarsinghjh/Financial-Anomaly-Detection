@@ -8,3 +8,5 @@ services:
     envVars:
       - key: FRONTEND_ORIGIN
         sync: false
+      - key: LABEL_API_TOKEN
+        sync: false
