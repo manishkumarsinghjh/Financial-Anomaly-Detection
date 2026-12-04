@@ -1430,3 +1430,19 @@ body {
   background: #172033;
   color: #93c5fd;
 }
+
+/* Phones: the side rail is too narrow for its labels, so the nav moves on top. */
+@media (max-width: 700px) {
+  .dashboard { flex-direction: column; }
+  .sidebar { flex: 0 0 auto; width: 100%; padding: 12px; border-right: 0; border-bottom: 1px solid #232a36; }
+  .logo { margin-bottom: 10px; }
+  .working-nav { display: flex; flex-wrap: wrap; gap: 6px; }
+  .working-nav .nav-item { flex: 0 0 auto; width: auto; margin: 0; padding: 10px; font-size: 12px; white-space: nowrap; }
+  .news-controls { flex-wrap: wrap; }
+}
+
+.fund-card, .fund-ratio, .fund-summary { min-width: 0; overflow-wrap: anywhere; }
+
+@media (max-width: 560px) {
+  .fund-impact-grid { grid-template-columns: 1fr; }
+}

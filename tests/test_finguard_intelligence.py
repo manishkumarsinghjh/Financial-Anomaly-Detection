@@ -88,6 +88,10 @@ class FinGuardIntelligenceTests(unittest.TestCase):
         explanation = explain_anomaly(row, "TEST", "1D")
         self.assertTrue(explanation["facts"]); self.assertTrue(explanation["hypotheses"])
 
+    def test_explanation_is_json_safe_when_a_detector_score_is_missing(self):
+        row = pd.Series({"Date": "2024-01-01", "iforest_score": np.nan, "robust_score": 0.5, "change_point_score": np.nan})
+        json.dumps(explain_anomaly(row, "TEST", "1h"), allow_nan=False)
+
 
 if __name__ == "__main__":
     unittest.main()
